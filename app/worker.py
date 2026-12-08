@@ -195,6 +195,18 @@ class PreparationRunner:
                     "job=%s PUBLISHED line=%s seq=%s sha=%s path=%s archive=%d bytes",
                     job_id, line_id, job["seq"], sha_full[:12], path or "<root>", archive_size,
                 )
+            elif outcome == "blocked_by_reuse":
+                self._event(
+                    job_id,
+                    "reuse-guard-block",
+                    "batch dispatch confirmed the pinned current copy reusable; this "
+                    "earlier-accepted job must not replace it (archive stays downloadable)",
+                )
+                log.info(
+                    "job=%s BLOCKED-BY-REUSE line=%s seq=%s (accepted before reuse "
+                    "confirmation; pinned current unchanged); archive at %s",
+                    job_id, line_id, job["seq"], publication["job_download_url"],
+                )
             else:
                 log.info(
                     "job=%s SUPERSEDED line=%s seq=%s (newer copy already published); "

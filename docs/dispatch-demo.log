@@ -1,0 +1,69 @@
+========================================================================
+ Batch dispatch demonstration (monorepo merge reuse decision)
+ BASE_URL = http://127.0.0.1:8081
+ SOURCE   = /workspace/source-repo
+========================================================================
+[0] service ok; cache status=created filter=blob:none
+[0] target commit  T (HEAD)   = b8b6eff7ada3e07a3e94264cf8f3b9f8365cfdce
+    original commit O (HEAD~1)= d07cfde823953cfbac1116bac2111f43ad7efbe9  (tag v1.0.0)
+    tree components/web-console       O=ec2e33559040 T=ec2e33559040
+    tree components/agent             O=7f73d1952d03 T=7448aeb61d5f
+    tree components/data-pipeline     O=e0a1ae479bbb T=<missing>
+
+[1] Publish the current copies at the ORIGINAL commit O ...
+    dispatch-demo-web        current job j_20261208T032250_d1440443 (seq=1)
+    dispatch-demo-agent      current job j_20261208T032250_1c47d9e7 (seq=1)
+    dispatch-demo-gone       current job j_20261208T032250_5effbdde (seq=1)
+    dispatch-demo-empty      has no copy on purpose
+
+[2] Accept a slow job for the web line BEFORE the reuse confirmation (delay=7s) ...
+    slow job accepted: j_20261208T032251_0c905cce seq=2 (status=queued)
+
+[3] POST /api/v1/dispatch with the full target SHA and the 4-line list ...
+    batch_id=disp_b36324aa52234f13  decided in 0.15s  summary={'reuse': 1, 'dispatch': 1, 'skipped': 2, 'error': 0}
+    - dispatch-demo-web        REUSE   original job=j_20261208T032250_d1440443 tree=ec2e33559040 guard_wm=2
+    - dispatch-demo-agent      DISPATCH new job=j_20261208T032251_0af60567 seq=2 tree 7f73d1952d03 -> 7448aeb61d5f
+    - dispatch-demo-gone       SKIPPED  reason=target_directory_missing
+    - dispatch-demo-empty      SKIPPED  reason=no_current_copy
+
+[4] Verify the batch decisions ...
+    [PASS] web line decision=reuse
+    [PASS] web returns the ORIGINAL job number
+    [PASS] web tree equal and matches local git
+    [PASS] web guard watermark covers the slow pre-confirmation job
+    [PASS] agent line decision=dispatch
+    [PASS] agent returns a NEW job number (not the old one)
+    [PASS] agent tree changed and matches local git
+    [PASS] retired-pipeline line skipped with target_directory_missing
+    [PASS] never-prepared line skipped with no_current_copy
+
+[5] Wait for the dispatched agent job (normal preparation flow) ...
+    new agent job terminal: succeeded published=True
+    [PASS] dispatched agent job succeeded
+    [PASS] agent current pointer is the new job at T
+    Downloading the new agent archive and checking post-merge v3 content ...
+    [PASS] agent archive contains VERSION = 3.0.0
+    [PASS] agent PREPARE_INFO pins target T
+
+[6] Wait for the slow web job (seq=2) to finish; the reuse guard must block it ...
+    slow job terminal: status=superseded published=False block_reason=reuse_guard
+    [PASS] slow earlier job is superseded and unpublished
+    [PASS] slow job blocked specifically by the reuse guard
+    web current remains: j_20261208T032250_d1440443 (seq=1); guard pinned=j_20261208T032250_d1440443 wm=2
+    [PASS] pinned original web job still the current copy
+    [PASS] line record guard still pins the original job
+    [PASS] blocked slow job archive still downloadable by job id
+
+[7] Accept a NEW web job AFTER reuse confirmation; original rules apply ...
+    post-confirmation job j_20261208T032258_c3bedf83 seq=3 status=succeeded published=True
+    [PASS] post-confirmation job succeeded and published
+    [PASS] later-accepted job becomes current per original CAS rules
+
+========================================================================
+DISPATCH DEMO VERIFIED:
+  * same batch: web-console tree identical -> reused original job j_20261208T032250_d1440443;
+  * same batch: agent tree changed -> dispatched new job j_20261208T032251_0af60567 and published at T;
+  * missing-current / missing-target lines reported reasons only;
+  * the pre-confirmation slow job was blocked by the reuse guard and could not replace the pinned copy;
+  * the post-confirmation job published under the original rules.
+========================================================================

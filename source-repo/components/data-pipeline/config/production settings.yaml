@@ -1,3 +1,0 @@
-pipeline:
-  workers: 8
-  version: 2

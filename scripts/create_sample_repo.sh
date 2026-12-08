@@ -1,12 +1,20 @@
 #!/usr/bin/env bash
 #
 # create_sample_repo.sh - build the bundled local monorepo used by the
-# docker-compose stack, the sample API requests and the self-test.
+# docker-compose stack, the sample API requests, the batch dispatch demo and
+# the self-test.
 #
-# The repository contains three commits on `main`, several components, an
-# executable script, internal and cross-directory symlinks and a file whose
-# name contains a space - everything needed to exercise sparse checkout,
-# mode-bit and symlink preservation and SHA pinning.
+# The repository contains four commits on `main`:
+#   1. initial layout (web-console v1, agent v1, data-pipeline v1, tools, libs)
+#   2. web-console health endpoint + shared-common v2
+#   3. agent 2.0.0 + pipeline tuning, tag v1.0.0  (pre-merge original commit O)
+#   4. post-monorepo-merge target commit T: agent 3.0.0 changes the agent
+#      directory tree, data-pipeline is retired (its directory disappears),
+#      while components/web-console is untouched (its tree OID is identical to
+#      commit 3) -- exactly the reuse-vs-dispatch batch scenario.
+# Several components include an executable script, internal and cross-directory
+# symlinks and a file whose name contains a space - everything needed to
+# exercise sparse checkout, mode-bit and symlink preservation and SHA pinning.
 #
 # Usage: scripts/create_sample_repo.sh [--keep]
 #   --keep  do not recreate an existing source-repo/
@@ -239,10 +247,44 @@ git add -A
 git commit -q -m "chore(agent): bump to 2.0.0; pipeline config tuning"
 git tag v1.0.0
 
+# ---------------------------------------------------------------- commit 4
+# Post-monorepo-merge target commit used by the batch dispatch feature
+# (POST /api/v1/dispatch) and scripts/demo_dispatch.py.
+#   * components/agent changes            -> its directory tree differs from O
+#                                            (commit 3): dispatch a new job;
+#   * components/data-pipeline is removed -> target directory missing: report
+#                                            a per-line reason only;
+#   * components/web-console is untouched -> its directory tree OID is equal
+#                                            to commit 3: reuse the old job.
+export GIT_AUTHOR_DATE="2026-12-08T10:30:00+0800"
+export GIT_COMMITTER_DATE="2026-12-08T10:30:00+0800"
+
+write components/agent/agent.py <<'EOF'
+"""Build agent (version 3, post-monorepo merge)."""
+
+VERSION = "3.0.0"
+
+
+def run() -> str:
+    return f"agent {VERSION} running (merged monorepo)"
+EOF
+
+write components/agent/bin/run.sh <<'EOF'
+#!/bin/sh
+echo "agent run v3 (post-merge)"
+EOF
+chmod 755 components/agent/bin/run.sh
+
+git rm -q -r components/data-pipeline
+
+git add -A
+git commit -q -m "merge: post-monorepo consolidation; agent v3, retire data-pipeline"
+
 unset GIT_AUTHOR_DATE GIT_COMMITTER_DATE
 
 echo "[create-sample-repo] done at ${REPO}"
-echo "  HEAD    = $(git -C "${REPO}" rev-parse HEAD)"
-echo "  HEAD~1  = $(git -C "${REPO}" rev-parse HEAD~1)"
+echo "  HEAD    = $(git -C "${REPO}" rev-parse HEAD)   # post-merge target T"
+echo "  HEAD~1  = $(git -C "${REPO}" rev-parse HEAD~1)  # pre-merge O (v1.0.0)"
 echo "  HEAD~2  = $(git -C "${REPO}" rev-parse HEAD~2)"
+echo "  HEAD~3  = $(git -C "${REPO}" rev-parse HEAD~3)"
 echo "  tag     = v1.0.0 -> $(git -C "${REPO}" rev-parse v1.0.0^{commit})"

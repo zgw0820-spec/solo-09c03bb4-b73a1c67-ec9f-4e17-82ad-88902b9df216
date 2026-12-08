@@ -122,3 +122,98 @@ class PrepareRequest(BaseModel):
 class ErrorResponse(BaseModel):
     error: str
     detail: Optional[str] = None
+
+
+# ---------------------------------------------------------------------------
+# Batch dispatch (POST /api/v1/dispatch)
+# ---------------------------------------------------------------------------
+
+DISPATCH_SHA_RE = re.compile(r"^[0-9a-fA-F]{40}$")
+DISPATCH_SHA_KEYS = (
+    "sha", "target_sha", "targetSha", "target_commit", "targetCommit",
+    "commit_sha", "commitSha", "commit_id", "commitId", "commit", "revision",
+)
+DISPATCH_LINES_KEYS = (
+    "lines", "line_ids", "lineIds", "build_lines", "buildLines",
+    "line_list", "lineList", "target_lines", "targetLines",
+)
+
+
+class DispatchLineInput(BaseModel):
+    """One build line in a dispatch batch (a bare id or an object)."""
+
+    model_config = ConfigDict(extra="ignore", populate_by_name=True)
+
+    line_id: str = Field(..., description="Build line identifier; filesystem-safe")
+
+    @field_validator("line_id")
+    @classmethod
+    def _validate_line_id(cls, value: str) -> str:
+        value = str(value).strip()
+        if not LINE_ID_RE.fullmatch(value):
+            raise ValueError(
+                "line_id must be 1-128 chars: letters/digits, starting alphanumeric, "
+                "may contain . _ -"
+            )
+        return value
+
+
+class DispatchRequest(BaseModel):
+    """Batch reuse/dispatch decision for one target commit and many lines."""
+
+    model_config = ConfigDict(extra="ignore", populate_by_name=True)
+
+    sha: str = Field(..., description="Target commit as a FULL 40-hex SHA")
+    lines: list[DispatchLineInput] = Field(
+        ..., min_length=1, max_length=100, description="Build line ids (strings or {line_id})"
+    )
+
+    @model_validator(mode="before")
+    @classmethod
+    def _accept_aliases_and_shapes(cls, data: Any) -> Any:
+        if not isinstance(data, dict):
+            return data
+        out = dict(data)
+        if not out.get("sha"):
+            out["sha"] = _first_present(data, DISPATCH_SHA_KEYS)
+
+        raw_lines = out.get("lines")
+        if raw_lines is None:
+            raw_lines = _first_present(data, DISPATCH_LINES_KEYS)
+
+        normalized: list[Any] = []
+        if isinstance(raw_lines, (list, tuple)):
+            for item in raw_lines:
+                if isinstance(item, str):
+                    normalized.append({"line_id": item})
+                elif isinstance(item, dict):
+                    line_id = item.get("line_id") or _first_present(item, LINE_KEYS)
+                    normalized.append({"line_id": line_id})
+                else:
+                    normalized.append({"line_id": item})
+        elif isinstance(raw_lines, str):
+            # Tolerate a comma-separated list for shell callers.
+            normalized = [{"line_id": part} for part in raw_lines.split(",") if part.strip()]
+        out["lines"] = normalized
+        return out
+
+    @field_validator("sha")
+    @classmethod
+    def _validate_full_sha(cls, value: str) -> str:
+        value = str(value).strip().lower()
+        if not DISPATCH_SHA_RE.fullmatch(value):
+            raise ValueError("dispatch sha must be the full 40-character hex commit SHA")
+        return value
+
+    @field_validator("lines")
+    @classmethod
+    def _dedupe_lines(cls, value: list[DispatchLineInput]) -> list[DispatchLineInput]:
+        seen: set[str] = set()
+        deduped: list[DispatchLineInput] = []
+        for item in value:
+            if item.line_id not in seen:
+                seen.add(item.line_id)
+                deduped.append(item)
+        if not deduped:
+            raise ValueError("lines must contain at least one valid build line")
+        return deduped

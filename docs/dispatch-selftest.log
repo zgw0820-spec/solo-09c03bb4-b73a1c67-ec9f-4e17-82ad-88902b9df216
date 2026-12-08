@@ -1,0 +1,185 @@
+ROOT=/workspace
+DATA_DIR=/tmp/sp-prep-selftest-17p_ynlk
+
+=== T1 health + partial clone cache ===
+  [PASS] GET /healthz status ok
+  [PASS] cache bootstrap created/reused
+  [PASS] cache filter is blob:none
+  [PASS] cache holds commits+trees
+  [PASS] cache holds NO blobs after partial clone
+
+=== T2 prepare -> poll -> download -> verify Git copy ===
+  [PASS] POST /api/v1/prepare -> 202
+  [PASS] response carries job id + seq
+  [PASS] job succeeded
+  [PASS] target file count reported
+  [PASS] symlink count reported >= 2
+  [PASS] executable count reported >= 1
+  [PASS] backfill fetched exactly target blobs
+  [PASS] offline trial passed (service-side)
+  [PASS] GET line current -> 200
+  [PASS] current points at this job/SHA
+  [PASS] current download -> 200 gzip
+  [PASS] archive sha256 matches pointer/header
+  [PASS] tarball contains git-copy/.git
+  [PASS] PREPARE_INFO pins SHA+path
+  [PASS] T2 artifact HEAD == b8b6eff7ada3
+  [PASS] T2 artifact sparse-checkout scopes components/web-console
+  [PASS] T2 artifact no git remotes
+  [PASS] T2 artifact no object alternates
+  [PASS] T2 artifact target has entries
+  [PASS] T2 artifact file present: components/web-console/README.md
+  [PASS] T2 artifact content matches source: components/web-console/README.md
+  [PASS] T2 artifact file present: components/web-console/RELEASE_NOTES.md
+  [PASS] T2 artifact content matches source: components/web-console/RELEASE_NOTES.md
+  [PASS] T2 artifact file present: components/web-console/bin/build.sh
+  [PASS] T2 artifact content matches source: components/web-console/bin/build.sh
+  [PASS] T2 artifact exec bit preserved: components/web-console/bin/build.sh
+  [PASS] T2 artifact symlink preserved: components/web-console/bin/run
+  [PASS] T2 artifact symlink target content: components/web-console/bin/run
+  [PASS] T2 artifact symlink preserved: components/web-console/link-common
+  [PASS] T2 artifact symlink target content: components/web-console/link-common
+  [PASS] T2 artifact file present: components/web-console/src/app.py
+  [PASS] T2 artifact content matches source: components/web-console/src/app.py
+  [PASS] T2 artifact file present: components/web-console/static/health.html
+  [PASS] T2 artifact content matches source: components/web-console/static/health.html
+  [PASS] T2 artifact file present: components/web-console/static/index.html
+  [PASS] T2 artifact content matches source: components/web-console/static/index.html
+  [PASS] T2 delivered copy scrubbed-env offline re-checkout rc=0
+  [PASS] T2 offline trial copy HEAD == b8b6eff7ada3
+  [PASS] T2 offline trial copy sparse-checkout scopes components/web-console
+  [PASS] T2 offline trial copy no git remotes
+  [PASS] T2 offline trial copy no object alternates
+  [PASS] T2 offline trial copy target has entries
+  [PASS] T2 offline trial copy file present: components/web-console/README.md
+  [PASS] T2 offline trial copy content matches source: components/web-console/README.md
+  [PASS] T2 offline trial copy file present: components/web-console/RELEASE_NOTES.md
+  [PASS] T2 offline trial copy content matches source: components/web-console/RELEASE_NOTES.md
+  [PASS] T2 offline trial copy file present: components/web-console/bin/build.sh
+  [PASS] T2 offline trial copy content matches source: components/web-console/bin/build.sh
+  [PASS] T2 offline trial copy exec bit preserved: components/web-console/bin/build.sh
+  [PASS] T2 offline trial copy symlink preserved: components/web-console/bin/run
+  [PASS] T2 offline trial copy symlink target content: components/web-console/bin/run
+  [PASS] T2 offline trial copy symlink preserved: components/web-console/link-common
+  [PASS] T2 offline trial copy symlink target content: components/web-console/link-common
+  [PASS] T2 offline trial copy file present: components/web-console/src/app.py
+  [PASS] T2 offline trial copy content matches source: components/web-console/src/app.py
+  [PASS] T2 offline trial copy file present: components/web-console/static/health.html
+  [PASS] T2 offline trial copy content matches source: components/web-console/static/health.html
+  [PASS] T2 offline trial copy file present: components/web-console/static/index.html
+  [PASS] T2 offline trial copy content matches source: components/web-console/static/index.html
+
+=== T2b alias fields + wait=true + root prefix ===
+  [PASS] root-level /prepare with aliases -> 202
+  [PASS] alias request succeeded for components/agent
+  [PASS] wait=true returns terminal 200
+  [PASS] jobs list filtered by line
+
+=== T3 failure keeps current copy (fallback) ===
+  [PASS] baseline good job succeeded
+  [PASS] baseline current published
+  [PASS] unknown SHA job failed
+  [PASS] missing directory job failed
+  [PASS] current unchanged after failures
+  [PASS] current archive still downloadable after failures
+
+=== T4 new version prepares while old current stays downloadable ===
+  [PASS] delayed new-version request accepted (next seq)
+  [PASS] old current still served during preparation
+  [PASS] served old copy pins the old SHA
+  [PASS] new-version job succeeded
+  [PASS] current switched to new job/SHA
+  [PASS] T4 new current HEAD == b8b6eff7ada3
+  [PASS] T4 new current sparse-checkout scopes components/agent
+  [PASS] T4 new current no git remotes
+  [PASS] T4 new current no object alternates
+  [PASS] T4 new current target has entries
+  [PASS] T4 new current file present: components/agent/README.md
+  [PASS] T4 new current content matches source: components/agent/README.md
+  [PASS] T4 new current file present: components/agent/agent.py
+  [PASS] T4 new current content matches source: components/agent/agent.py
+  [PASS] T4 new current file present: components/agent/bin/run.sh
+  [PASS] T4 new current content matches source: components/agent/bin/run.sh
+  [PASS] T4 new current exec bit preserved: components/agent/bin/run.sh
+  [PASS] T4 new current symlink preserved: components/agent/bin/runner-link
+  [PASS] T4 new current symlink target content: components/agent/bin/runner-link
+
+=== T5 same-line out-of-order completion must not overwrite ===
+  [PASS] request A accepted seq=1
+  [PASS] request B accepted seq=2
+  [PASS] B (later) succeeded and published
+  [PASS] current is B immediately after B completes
+  [PASS] A (earlier) ends as superseded, not published
+  [PASS] current still B after A completes
+  [PASS] superseded A archive remains fetchable by job id
+  [PASS] job listing shows A superseded / B succeeded
+
+=== T7 batch dispatch: same batch reuses one line and dispatches another ===
+  [PASS] T7 baseline dt-web succeeded
+  [PASS] T7 baseline dt-agent succeeded
+  [PASS] T7 baseline dt-gone succeeded
+  [PASS] T7 baseline job ids present
+  [PASS] T7 fixture: web-console tree identical O==T (reuse case)
+  [PASS] T7 fixture: agent tree differs O!=T (dispatch case)
+  [PASS] T7 fixture: data-pipeline directory absent at T (reason case)
+  [PASS] POST /api/v1/dispatch -> 200
+  [PASS] T7 batch envelope total=4 summary 1 reuse/1 dispatch/2 skipped
+  [PASS] T7 web line -> reuse the original job number
+  [PASS] T7 web tree OIDs equal and match git rev-parse
+  [PASS] T7 web reuse guard watermark=1
+  [PASS] T7 agent line -> dispatch returns a NEW job number
+  [PASS] T7 agent tree OIDs differ and match git rev-parse
+  [PASS] T7 retired-line -> skipped target_directory_missing only
+  [PASS] T7 never-prepared line -> skipped no_current_copy only
+  [PASS] T7 /api/dispatch with target_sha/line_ids aliases -> reuse same job
+  [PASS] T7 dispatched agent job succeeded
+  [PASS] T7 agent current switched to the new job at target SHA
+  [PASS] T7 dispatched agent current archive downloadable
+  [PASS] T7 dispatched agent HEAD == b8b6eff7ada3
+  [PASS] T7 dispatched agent sparse-checkout scopes components/agent
+  [PASS] T7 dispatched agent no git remotes
+  [PASS] T7 dispatched agent no object alternates
+  [PASS] T7 dispatched agent target has entries
+  [PASS] T7 dispatched agent file present: components/agent/README.md
+  [PASS] T7 dispatched agent content matches source: components/agent/README.md
+  [PASS] T7 dispatched agent file present: components/agent/agent.py
+  [PASS] T7 dispatched agent content matches source: components/agent/agent.py
+  [PASS] T7 dispatched agent file present: components/agent/bin/run.sh
+  [PASS] T7 dispatched agent content matches source: components/agent/bin/run.sh
+  [PASS] T7 dispatched agent exec bit preserved: components/agent/bin/run.sh
+  [PASS] T7 dispatched agent symlink preserved: components/agent/bin/runner-link
+  [PASS] T7 dispatched agent symlink target content: components/agent/bin/runner-link
+  [PASS] T7 agent PREPARE_INFO pins the target SHA/path
+  [PASS] T7 dispatched agent carries post-merge v3 content
+  [PASS] T7 retired line received no dispatch job (baseline only)
+
+=== T8 reuse confirmation barrier vs later-accepted jobs ===
+  [PASS] T8 pinned baseline g0 succeeded
+  [PASS] T8 baseline g0 is seq=1
+  [PASS] T8 pre-confirmation slow job accepted seq=2
+  [PASS] T8 dispatch confirms reuse of g0 with watermark=2
+  [PASS] T8 earlier accepted job ends superseded (not published)
+  [PASS] T8 termination reason is reuse_guard block
+  [PASS] T8 pinned g0 remains the current copy after the block
+  [PASS] T8 line record exposes guard pinning g0 at watermark 2
+  [PASS] T8 blocked job archive remains fetchable by job id
+  [PASS] T8 post-confirmation job succeeded
+  [PASS] T8 post-confirmation job is seq=3
+  [PASS] T8 later-accepted job publishes and becomes current at T
+
+=== T6 state survives service restart ===
+  [PASS] ordering current survives restart
+  [PASS] superseded job record survives restart
+  [PASS] current archive downloadable after restart
+  [PASS] fallback baseline job survives restart
+  [PASS] T7 dispatch line dt-web current survives restart
+  [PASS] T7 dispatch line dt-agent current survives restart
+  [PASS] T8 guard line current (post-confirmation job) survives restart
+  [PASS] T8 reuse guard record survives restart
+  [PASS] T8 blocked-by-reuse job record survives restart
+  [PASS] cache reused after restart
+
+======================================================================
+SELF-TEST SUMMARY: 160/160 checks passed
+SELF-TEST RESULT: PASS
+SELFTEST_EXIT=0

@@ -16,9 +16,9 @@ from typing import Any
 from fastapi import APIRouter, FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse, JSONResponse
 
-from . import __version__
+from . import __version__, dispatch as dispatch_service, gitops
 from .config import settings
-from .models import PrepareRequest
+from .models import DispatchRequest, PrepareRequest
 from .store import Store, utc_now_iso
 from .worker import PreparationRunner
 
@@ -138,6 +138,7 @@ def root() -> dict[str, Any]:
         "docs": "/docs",
         "endpoints": {
             "prepare": "POST /api/v1/prepare",
+            "dispatch": "POST /api/v1/dispatch",
             "job": "GET /api/v1/jobs/{job_id}",
             "jobs": "GET /api/v1/jobs",
             "line_current": "GET /api/v1/lines/{line_id}/current",
@@ -179,6 +180,31 @@ def prepare(request: PrepareRequest) -> JSONResponse:
         view = job_view(store.get_job(job["id"]) or view)
 
     return JSONResponse(status_code=202, content=view)
+
+
+@router.post("/dispatch", tags=["dispatch"], status_code=200)
+def dispatch(request: DispatchRequest) -> dict[str, Any]:
+    """Batch reuse/dispatch decision for one target commit and many lines.
+
+    For each line the directory tree of its current published copy is compared
+    at the copy's original commit and at the target SHA.  Equal trees return
+    the reusable original job id (and install a reuse guard); changed trees
+    start the normal preparation flow and return the new job id; lines without
+    a current copy or without a target directory get a per-line reason.
+    """
+    assert runner is not None
+    target_sha = request.sha  # already lower-cased full SHA by the model
+    try:
+        target_full = gitops.resolve_commit(target_sha)
+    except Exception as exc:  # noqa: BLE001 - bad common target is a caller error
+        raise HTTPException(
+            status_code=400,
+            detail=f"target commit {target_sha} cannot be resolved in the local "
+                   f"monorepo cache/source: {type(exc).__name__}: {str(exc)[:500]}",
+        ) from exc
+
+    line_ids = [item.line_id for item in request.lines]
+    return dispatch_service.run_dispatch(store, runner.submit, target_full, line_ids)
 
 
 @router.get("/jobs", tags=["jobs"])

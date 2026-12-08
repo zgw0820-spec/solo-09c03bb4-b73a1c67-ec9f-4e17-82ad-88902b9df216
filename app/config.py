@@ -62,6 +62,11 @@ class Settings:
         self.tmp_dir: Path = self.data_dir / "tmp"
 
         self.worker_concurrency: int = _int_env("WORKER_CONCURRENCY", 4)
+        # Per-line tree comparisons inside one batch dispatch run concurrently
+        # on this many threads (comparisons are lock-free except the serialized
+        # cache sync inside gitops.ensure_cache).
+        self.dispatch_concurrency: int = _int_env("DISPATCH_CONCURRENCY", 8)
+        self.dispatch_max_rejudge: int = _int_env("DISPATCH_MAX_REJUDGE", 6)
         self.git_timeout: int = _int_env("GIT_TIMEOUT_SECONDS", 600)
         self.max_delay_seconds: float = float(_int_env("MAX_DELAY_SECONDS", 60))
         self.archive_compress_level: int = _int_env("ARCHIVE_COMPRESS_LEVEL", 6)

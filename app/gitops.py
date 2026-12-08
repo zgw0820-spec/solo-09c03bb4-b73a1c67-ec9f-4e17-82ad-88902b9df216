@@ -382,6 +382,109 @@ def require_directory(sha_full: str, path: str) -> str:
     return oid
 
 
+# ---------------------------------------------------------------------------
+# batch dispatch: directory-tree reuse comparison
+# ---------------------------------------------------------------------------
+
+# Classification codes returned by compare_directory_trees; the dispatch layer
+# turns them into per-line ``skipped`` results with a machine-readable reason.
+TREE_EQUAL = "equal"
+TREE_CHANGED = "changed"
+ORIGINAL_PATH_MISSING = "original_path_missing"
+TARGET_DIRECTORY_MISSING = "target_directory_missing"
+ORIGINAL_PATH_NOT_DIRECTORY = "original_path_not_directory"
+TARGET_PATH_NOT_DIRECTORY = "target_path_not_directory"
+
+
+def _path_tree_oid(sha_full: str, path: str) -> tuple[str | None, str | None, str]:
+    """Return ``(tree_oid, object_kind, stderr_tail)`` for ``path`` at ``sha``.
+
+    A missing path yields ``(None, None, stderr)``; an existing non-tree path
+    yields its object kind (e.g. ``"blob"``).  Never raises for lookup misses.
+    """
+    if path == "":
+        proc = run_git(
+            ["rev-parse", "--verify", "--quiet", f"{sha_full}^{{tree}}"],
+            cwd=settings.cache_repo,
+            check=False,
+        )
+        if proc.returncode != 0:
+            return None, None, proc.stderr.decode("utf-8", "replace").strip()[-400:]
+        oid = proc.stdout.decode().strip()
+        return oid, "tree", ""
+    proc = run_git(
+        ["rev-parse", "--verify", "--quiet", f"{sha_full}:{path}"],
+        cwd=settings.cache_repo,
+        check=False,
+    )
+    if proc.returncode != 0 or not proc.stdout.strip():
+        return None, None, proc.stderr.decode("utf-8", "replace").strip()[-400:]
+    oid = proc.stdout.decode().strip()
+    kind_proc = run_git(
+        ["cat-file", "-t", oid], cwd=settings.cache_repo, check=False
+    )
+    kind = kind_proc.stdout.decode().strip() if kind_proc.returncode == 0 else None
+    return oid, kind, ""
+
+
+def compare_directory_trees(original_sha: str, path: str, target_sha: str) -> dict[str, Any]:
+    """Compare the directory tree used by a current copy at O vs target T.
+
+    The comparison is the Git tree OID of ``path`` in each commit: a tree OID
+    is a content-addressed hash of the whole recursive directory entry set
+    (names, modes and child trees), so equal OIDs mean the component directory
+    contents are byte-for-byte identical even if the commits differ elsewhere.
+
+    Both commits are resolved in the blob-less cache (sync + explicit SHA
+    fetch fallback, same as a prepare job); only commits and trees are needed,
+    never blobs.
+    """
+    ensure_cache()
+    orig_full = resolve_commit(original_sha)
+    target_full = resolve_commit(target_sha)
+    norm_path = normalize_target_path(path)
+
+    orig_oid, orig_kind, orig_err = _path_tree_oid(orig_full, norm_path)
+    target_oid, target_kind, target_err = _path_tree_oid(target_full, norm_path)
+
+    base: dict[str, Any] = {
+        "original_sha": orig_full,
+        "target_sha": target_full,
+        "path": norm_path,
+        "original_tree": orig_oid,
+        "target_tree": target_oid,
+    }
+    if orig_oid is None:
+        return {**base, "status": ORIGINAL_PATH_MISSING, "tree_equal": False,
+                "detail": f"directory {norm_path!r} does not exist at the current copy's "
+                          f"original commit {orig_full[:12]}: {orig_err}"}
+    if orig_kind != "tree":
+        return {**base, "status": ORIGINAL_PATH_NOT_DIRECTORY, "tree_equal": False,
+                "detail": f"path {norm_path!r} at original commit {orig_full[:12]} is a "
+                          f"{orig_kind}, not a directory"}
+    if target_oid is None:
+        return {**base, "status": TARGET_DIRECTORY_MISSING, "tree_equal": False,
+                "detail": f"directory {norm_path!r} does not exist at target commit "
+                          f"{target_full[:12]}: {target_err}"}
+    if target_kind != "tree":
+        return {**base, "status": TARGET_PATH_NOT_DIRECTORY, "tree_equal": False,
+                "detail": f"path {norm_path!r} at target commit {target_full[:12]} is a "
+                          f"{target_kind}, not a directory"}
+
+    equal = orig_oid == target_oid
+    return {
+        **base,
+        "status": TREE_EQUAL if equal else TREE_CHANGED,
+        "tree_equal": equal,
+        "detail": (
+            f"directory tree {orig_oid[:12]} identical at {orig_full[:12]} and {target_full[:12]}"
+            if equal
+            else f"directory tree changed: {orig_oid[:12]} ({orig_full[:12]}) -> "
+                 f"{target_oid[:12]} ({target_full[:12]})"
+        ),
+    }
+
+
 def collect_path_objects(sha_full: str, path: str) -> PathCollection:
     root_tree = run_git(
         ["rev-parse", f"{sha_full}^{{tree}}"], cwd=settings.cache_repo

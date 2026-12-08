@@ -15,6 +15,13 @@ only, and verifies:
   T5 same-line acceptance ordering: seq-1 slow job finishing after seq-2 fast
      job is marked superseded and never replaces the published copy
   T6 state and published pointer survive a service restart
+  T7 batch dispatch POST /api/v1/dispatch: one batch with a reuse line
+     (identical component tree -> original job id + guard), a dispatch line
+     (changed tree -> new prepare job published at the target SHA), a line
+     whose target directory vanished and a line with no current copy
+  T8 reuse guard: a job accepted before the reuse confirmation is blocked at
+     publication (blocked_by_reuse) while the pinned copy stays current; a job
+     accepted after confirmation publishes under the original CAS rules
 
 Exit code is 0 only when every check passes.
 
@@ -387,6 +394,7 @@ def scenario_basic_flow(base: str, data_dir: Path, checks: Checks) -> dict:
 def scenario_aliases_and_wait(base: str, checks: Checks) -> None:
     checks.section("T2b alias fields + wait=true + root prefix")
     sha_head = git_sha("HEAD")
+    sha_pre = git_sha("HEAD~1")  # data-pipeline still exists at the pre-merge commit
     status, resp = json_call(base, "POST", "/api/prepare", {
         "build_line": "alias-line", "commit": sha_head, "directory": AGENT,
     })
@@ -398,7 +406,7 @@ def scenario_aliases_and_wait(base: str, checks: Checks) -> None:
                  f"{job.get('status')} {job.get('error')}")
 
     status, resp = json_call(base, "POST", "/api/v1/prepare", {
-        "line_id": "wait-line", "sha": sha_head, "path": PIPELINE, "wait": True,
+        "line_id": "wait-line", "sha": sha_pre, "path": PIPELINE, "wait": True,
     }, timeout=180)
     checks.check("wait=true returns terminal 200", status == 200 and resp.get("status") == "succeeded",
                  f"status={status} resp={str(resp)[:300]}")
@@ -555,7 +563,219 @@ def scenario_ordering(base: str, checks: Checks) -> dict:
     return {"line": line, "id_a": id_a, "id_b": id_b, "sha_b": sha_head}
 
 
-def scenario_restart(base: str, checks: Checks, order_ctx: dict, fallback_ctx: dict) -> None:
+def _tree_oid(sha: str, path: str) -> str | None:
+    proc = git(["rev-parse", f"{sha}:{path}"], cwd=SOURCE_REPO, check=False)
+    out = proc.stdout.decode().strip()
+    return out if proc.returncode == 0 and out else None
+
+
+def scenario_dispatch_batch(base: str, data_dir: Path, checks: Checks) -> dict:
+    checks.section("T7 batch dispatch: same batch reuses one line and dispatches another")
+    sha_target = git_sha("HEAD")     # post-monorepo-merge target T (commit 4)
+    sha_pre = git_sha("HEAD~1")      # pre-merge original O = v1.0.0 (commit 3)
+    web_line, agent_line, gone_line, empty_line = "dt-web", "dt-agent", "dt-gone", "dt-empty"
+
+    def prepare_wait(line: str, path: str, sha: str) -> dict:
+        status, resp = json_call(base, "POST", "/api/v1/prepare", {
+            "line_id": line, "sha": sha, "path": path,
+            "wait": True, "wait_timeout": 300,
+        }, timeout=330)
+        checks.check(f"T7 baseline {line} succeeded",
+                      status == 200 and resp.get("status") == "succeeded",
+                      f"status={status} resp={str(resp)[:300]}")
+        return resp if isinstance(resp, dict) else {}
+
+    web_job = prepare_wait(web_line, WEB, sha_pre).get("job_id")
+    agent_old = prepare_wait(agent_line, AGENT, sha_pre).get("job_id")
+    gone_job = prepare_wait(gone_line, PIPELINE, sha_pre).get("job_id")
+    checks.check("T7 baseline job ids present", bool(web_job) and bool(agent_old) and bool(gone_job))
+
+    web_o, web_t = _tree_oid(sha_pre, WEB), _tree_oid(sha_target, WEB)
+    agent_o, agent_t = _tree_oid(sha_pre, AGENT), _tree_oid(sha_target, AGENT)
+    checks.check("T7 fixture: web-console tree identical O==T (reuse case)",
+                 bool(web_o) and web_o == web_t, f"{web_o} vs {web_t}")
+    checks.check("T7 fixture: agent tree differs O!=T (dispatch case)",
+                 bool(agent_o) and bool(agent_t) and agent_o != agent_t, f"{agent_o} vs {agent_t}")
+    checks.check("T7 fixture: data-pipeline directory absent at T (reason case)",
+                 _tree_oid(sha_target, PIPELINE) is None)
+
+    status, batch = json_call(base, "POST", "/api/v1/dispatch", {
+        "sha": sha_target,
+        "lines": [web_line, agent_line, gone_line, empty_line],
+    }, timeout=120)
+    checks.check("POST /api/v1/dispatch -> 200", status == 200,
+                 f"status={status} batch={str(batch)[:400]}")
+    results = {r.get("line_id"): r for r in batch.get("results", []) if isinstance(r, dict)}
+    checks.check("T7 batch envelope total=4 summary 1 reuse/1 dispatch/2 skipped",
+                 batch.get("total") == 4
+                 and batch.get("summary") == {"reuse": 1, "dispatch": 1, "skipped": 2, "error": 0},
+                 f"summary={batch.get('summary')}")
+
+    rw = results.get(web_line, {})
+    checks.check("T7 web line -> reuse the original job number",
+                 rw.get("decision") == "reuse" and rw.get("reusable") is True
+                 and rw.get("job_id") == web_job and rw.get("job_seq") == 1,
+                 str(rw)[:400])
+    checks.check("T7 web tree OIDs equal and match git rev-parse",
+                 rw.get("tree_equal") is True
+                 and rw.get("original_tree") == web_o and rw.get("target_tree") == web_t,
+                 f"api={rw.get('original_tree')}/{rw.get('target_tree')} git={web_o}/{web_t}")
+    checks.check("T7 web reuse guard watermark=1",
+                 (rw.get("reuse_guard") or {}).get("accepted_seq_watermark") == 1,
+                 str(rw.get("reuse_guard")))
+
+    ra = results.get(agent_line, {})
+    agent_new = ra.get("job_id")
+    checks.check("T7 agent line -> dispatch returns a NEW job number",
+                 ra.get("decision") == "dispatch" and ra.get("reusable") is False
+                 and bool(agent_new) and agent_new != agent_old
+                 and ra.get("original_job_id") == agent_old and ra.get("job_seq") == 2,
+                 str(ra)[:400])
+    checks.check("T7 agent tree OIDs differ and match git rev-parse",
+                 ra.get("tree_equal") is False
+                 and ra.get("original_tree") == agent_o and ra.get("target_tree") == agent_t,
+                 f"api={ra.get('original_tree')}/{ra.get('target_tree')} git={agent_o}/{agent_t}")
+
+    rg = results.get(gone_line, {})
+    checks.check("T7 retired-line -> skipped target_directory_missing only",
+                 rg.get("decision") == "skipped" and rg.get("reason") == "target_directory_missing"
+                 and not rg.get("job_id"), str(rg)[:300])
+    re_empty = results.get(empty_line, {})
+    checks.check("T7 never-prepared line -> skipped no_current_copy only",
+                 re_empty.get("decision") == "skipped" and re_empty.get("reason") == "no_current_copy"
+                 and not re_empty.get("job_id"), str(re_empty)[:300])
+
+    # Alias fields + the /api prefix work and a repeat reuse is stable.
+    status2, batch2 = json_call(base, "POST", "/api/dispatch", {
+        "target_sha": sha_target, "line_ids": [web_line],
+    }, timeout=120)
+    rw2 = (batch2.get("results") or [{}])[0]
+    checks.check("T7 /api/dispatch with target_sha/line_ids aliases -> reuse same job",
+                 status2 == 200 and rw2.get("decision") == "reuse" and rw2.get("job_id") == web_job,
+                 f"{status2} {str(batch2)[:300]}")
+
+    # The dispatched agent job goes through the ordinary preparation pipeline.
+    job_new = poll_job(base, agent_new, timeout=180)
+    checks.check("T7 dispatched agent job succeeded", job_new.get("status") == "succeeded",
+                 f"{job_new.get('status')} {job_new.get('error')}")
+    status, cur_agent = json_call(base, "GET", f"/api/v1/lines/{agent_line}/current")
+    ca = cur_agent.get("current") or {}
+    checks.check("T7 agent current switched to the new job at target SHA",
+                 status == 200 and ca.get("job_id") == agent_new and ca.get("sha") == sha_target,
+                 str(ca)[:300])
+
+    tar_path = data_dir / "downloads" / "t7-agent.tar.gz"
+    dl_status, _h = download(base, f"/api/v1/lines/{agent_line}/current/download", tar_path)
+    checks.check("T7 dispatched agent current archive downloadable",
+                 dl_status == 200 and tar_path.stat().st_size > 100, f"status={dl_status}")
+    extract = data_dir / "extract-t7-agent"
+    if extract.exists():
+        shutil.rmtree(extract)
+    extract.mkdir(parents=True)
+    with tarfile.open(tar_path, "r:gz") as tf:
+        tf.extractall(extract)
+    verify_git_copy(extract / "git-copy", sha_target, AGENT, checks, "T7 dispatched agent")
+    info = json.loads((extract / "PREPARE_INFO.json").read_text())
+    checks.check("T7 agent PREPARE_INFO pins the target SHA/path",
+                 info.get("sha") == sha_target and info.get("path") == AGENT,
+                 str({k: info.get(k) for k in ("sha", "path", "job_id")}))
+    agent_py = extract / "git-copy" / AGENT / "agent.py"
+    checks.check("T7 dispatched agent carries post-merge v3 content",
+                 agent_py.is_file() and b'VERSION = "3.0.0"' in agent_py.read_bytes())
+
+    status, listing = json_call(base, "GET", f"/api/v1/jobs?line_id={gone_line}")
+    checks.check("T7 retired line received no dispatch job (baseline only)",
+                 listing.get("count") == 1 and (listing.get("jobs") or [{}])[0].get("id") == gone_job,
+                 str(listing)[:200])
+
+    return {
+        "web_line": web_line, "web_job": web_job,
+        "agent_line": agent_line, "agent_new": agent_new,
+        "gone_line": gone_line, "empty_line": empty_line,
+        "guard_line": None, "guard_g0": None, "guard_slow": None, "guard_g2": None,
+        "target_sha": sha_target, "pre_sha": sha_pre,
+    }
+
+
+def scenario_dispatch_guard(base: str, checks: Checks) -> dict:
+    checks.section("T8 reuse confirmation barrier vs later-accepted jobs")
+    sha_target = git_sha("HEAD")
+    sha_pre = git_sha("HEAD~1")
+    line = "dt-guard"
+
+    status, resp = json_call(base, "POST", "/api/v1/prepare", {
+        "line_id": line, "sha": sha_pre, "path": WEB, "wait": True, "wait_timeout": 300,
+    }, timeout=330)
+    checks.check("T8 pinned baseline g0 succeeded",
+                 status == 200 and resp.get("status") == "succeeded", str(resp)[:300])
+    g0 = resp.get("job_id")
+    checks.check("T8 baseline g0 is seq=1", resp.get("seq") == 1, f"seq={resp.get('seq')}")
+
+    # Accepted BEFORE the reuse confirmation, but deliberately slow.
+    status, slow = json_call(base, "POST", "/api/v1/prepare", {
+        "line_id": line, "sha": sha_pre, "path": WEB, "delay_seconds": 8.0,
+    })
+    checks.check("T8 pre-confirmation slow job accepted seq=2",
+                 status == 202 and slow.get("seq") == 2, f"status={status} {str(slow)[:200]}")
+    id_slow = slow.get("job_id")
+
+    # The batch decision runs while the slow job is still sleeping; the
+    # web-console tree is identical at O and T, so reuse is confirmed with
+    # acceptance watermark 2.
+    status, batch = json_call(base, "POST", "/api/v1/dispatch",
+                              {"sha": sha_target, "lines": [line]}, timeout=120)
+    r = (batch.get("results") or [{}])[0]
+    checks.check("T8 dispatch confirms reuse of g0 with watermark=2",
+                 status == 200 and r.get("decision") == "reuse" and r.get("job_id") == g0
+                 and (r.get("reuse_guard") or {}).get("accepted_seq_watermark") == 2,
+                 f"{status} {str(r)[:400]}")
+
+    slow_job = poll_job(base, id_slow, timeout=180)
+    checks.check("T8 earlier accepted job ends superseded (not published)",
+                 slow_job.get("status") == "superseded" and slow_job.get("published") is False,
+                 f"{slow_job.get('status')} {slow_job.get('error')}")
+    checks.check("T8 termination reason is reuse_guard block",
+                 slow_job.get("publish_block_reason") == "reuse_guard",
+                 str({k: slow_job.get(k) for k in ("status", "publish_block_reason")}))
+
+    status, cur = json_call(base, "GET", f"/api/v1/lines/{line}/current")
+    checks.check("T8 pinned g0 remains the current copy after the block",
+                 status == 200 and (cur.get("current") or {}).get("job_id") == g0,
+                 str(cur.get("current", {}).get("job_id")))
+    guard = cur.get("reuse_guard") or {}
+    checks.check("T8 line record exposes guard pinning g0 at watermark 2",
+                 guard.get("pinned_job_id") == g0
+                 and guard.get("accepted_seq_watermark") == 2
+                 and guard.get("target_sha") == sha_target,
+                 str(guard)[:300])
+
+    dl_status, _h, _raw = http_request(base, "GET", f"/api/v1/jobs/{id_slow}/download", timeout=60)
+    checks.check("T8 blocked job archive remains fetchable by job id", dl_status == 200,
+                 f"status={dl_status}")
+
+    # A job accepted AFTER the confirmation follows the original publish rules.
+    status, after = json_call(base, "POST", "/api/v1/prepare", {
+        "line_id": line, "sha": sha_target, "path": WEB, "wait": True, "wait_timeout": 300,
+    }, timeout=330)
+    checks.check("T8 post-confirmation job succeeded",
+                 status == 200 and after.get("status") == "succeeded",
+                 f"{status} {str(after)[:300]}")
+    g2 = after.get("job_id")
+    checks.check("T8 post-confirmation job is seq=3", after.get("seq") == 3, f"seq={after.get('seq')}")
+    status, cur2 = json_call(base, "GET", f"/api/v1/lines/{line}/current")
+    c2 = cur2.get("current") or {}
+    checks.check("T8 later-accepted job publishes and becomes current at T",
+                 c2.get("job_id") == g2 and c2.get("seq") == 3 and c2.get("sha") == sha_target,
+                 str(c2)[:300])
+
+    return {
+        "line": line, "g0": g0, "slow": id_slow, "g2": g2,
+        "target_sha": sha_target,
+    }
+
+
+def scenario_restart(base: str, checks: Checks, order_ctx: dict, fallback_ctx: dict,
+                     dispatch_ctx: dict | None = None, guard_ctx: dict | None = None) -> None:
     checks.section("T6 state survives service restart")
     if order_ctx.get("line"):
         line = order_ctx["line"]
@@ -573,6 +793,29 @@ def scenario_restart(base: str, checks: Checks, order_ctx: dict, fallback_ctx: d
         status, job_good = json_call(base, "GET", f"/api/v1/jobs/{fallback_ctx['good_id']}")
         checks.check("fallback baseline job survives restart",
                      status == 200 and job_good.get("status") == "succeeded")
+    if dispatch_ctx:
+        for line, expected_job in (
+            (dispatch_ctx.get("web_line"), dispatch_ctx.get("web_job")),
+            (dispatch_ctx.get("agent_line"), dispatch_ctx.get("agent_new")),
+        ):
+            if line and expected_job:
+                status, cur = json_call(base, "GET", f"/api/v1/lines/{line}/current")
+                checks.check(f"T7 dispatch line {line} current survives restart",
+                             status == 200 and cur.get("current", {}).get("job_id") == expected_job,
+                             str(cur.get("current", {}).get("job_id")))
+    if guard_ctx and guard_ctx.get("line"):
+        gl = guard_ctx["line"]
+        status, cur = json_call(base, "GET", f"/api/v1/lines/{gl}/current")
+        checks.check("T8 guard line current (post-confirmation job) survives restart",
+                     status == 200 and cur.get("current", {}).get("job_id") == guard_ctx.get("g2"),
+                     str(cur.get("current", {}).get("job_id")))
+        checks.check("T8 reuse guard record survives restart",
+                     (cur.get("reuse_guard") or {}).get("pinned_job_id") == guard_ctx.get("g0"),
+                     str(cur.get("reuse_guard"))[:200])
+        status, slow_job = json_call(base, "GET", f"/api/v1/jobs/{guard_ctx['slow']}")
+        checks.check("T8 blocked-by-reuse job record survives restart",
+                     status == 200 and slow_job.get("publish_block_reason") == "reuse_guard",
+                     str({k: slow_job.get(k) for k in ("status", "publish_block_reason")}))
     health = wait_health(base, timeout=60)
     checks.check("cache reused after restart", (health.get("cache") or {}).get("status") == "reused",
                  str(health.get("cache", {}).get("status")))
@@ -628,6 +871,8 @@ def main() -> int:
         if fallback_ctx.get("good_id"):
             run_scenario("T4 live update", scenario_live_update, base, data_dir, checks, fallback_ctx)
         order_ctx = run_scenario("T5 ordering", scenario_ordering, base, checks) or {}
+        dispatch_ctx = run_scenario("T7 dispatch batch", scenario_dispatch_batch, base, data_dir, checks) or {}
+        guard_ctx = run_scenario("T8 reuse guard", scenario_dispatch_guard, base, checks) or {}
     finally:
         stop_server(proc1, fh1)
 
@@ -637,8 +882,8 @@ def main() -> int:
     try:
         try:
             wait_health(base)
-            if order_ctx.get("id_b") or fallback_ctx.get("good_id"):
-                scenario_restart(base, checks, order_ctx, fallback_ctx)
+            if order_ctx.get("id_b") or fallback_ctx.get("good_id") or dispatch_ctx or guard_ctx:
+                scenario_restart(base, checks, order_ctx, fallback_ctx, dispatch_ctx, guard_ctx)
             else:
                 checks.check("T6 restart (skipped: prior contexts missing)", False, "no state to verify")
         except Exception as exc:  # noqa: BLE001

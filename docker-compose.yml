@@ -5,6 +5,7 @@
 #   docker compose up --build           # API on http://localhost:8080
 #   bash scripts/sample_api_requests.sh # run the sample request flow
 #   python3 scripts/demo_ordering.py    # demonstrate the ordering guarantee
+#   python3 scripts/demo_dispatch.py    # batch dispatch: reuse vs re-prepare
 #
 # The local source monorepo is bind-mounted read-only at /data/source-repo.
 # Cache, state and published artifacts live in the `service-data` named volume
@@ -28,6 +29,8 @@ services:
       SOURCE_REPO: "/data/source-repo"
       SOURCE_URL: "file:///data/source-repo"
       WORKER_CONCURRENCY: "4"
+      # Per-line tree comparisons inside one POST /api/v1/dispatch batch.
+      DISPATCH_CONCURRENCY: "8"
       LOG_LEVEL: "INFO"
       # Enable blob filtering / SHA wants on the upload-pack side of the
       # file:// origin (the app also applies these as setdefault).
@@ -49,7 +52,7 @@ services:
       interval: "5s"
       timeout: "5s"
       start_period: "20s"
-      retries: "20"
+      retries: 20
 
 volumes:
   service-data:

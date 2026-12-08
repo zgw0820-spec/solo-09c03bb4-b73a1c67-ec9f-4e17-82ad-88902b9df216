@@ -162,6 +162,64 @@ class Store:
             line = self.lines.get(line_id)
             return dict(line) if line is not None else None
 
+    def current_matches(self, line_id: str, job_id: str, seq: int) -> bool:
+        """True when the line's published pointer is still the given job.
+
+        Used by the batch dispatch decision loop after the (slow, lock-free)
+        Git tree comparison: if the current copy was replaced meanwhile the
+        caller must re-judge against the new copy.
+        """
+        with self.lock:
+            line = self.lines.get(line_id)
+            current = (line or {}).get("current")
+            return bool(
+                current
+                and current.get("job_id") == job_id
+                and int(current.get("seq", 0)) == int(seq)
+            )
+
+    def confirm_reuse(
+        self,
+        line_id: str,
+        *,
+        expected_job_id: str,
+        expected_seq: int,
+        guard: dict[str, Any],
+    ) -> dict[str, Any]:
+        """Atomically validate the current pointer and install a reuse guard.
+
+        The guard records the acceptance watermark ``next_seq`` at the
+        confirmation linearization point.  Every job with ``seq <= watermark``
+        was accepted before the reuse was confirmed; :meth:`publish` refuses
+        to let such a job replace the pinned current copy.  Jobs accepted after
+        the confirmation have higher seq and keep the original CAS rules.
+
+        Returns ``{"changed": True, "current": ...}`` when the pointer moved
+        between the comparison and the confirmation (the caller re-judges),
+        otherwise ``{"changed": False, "guard": ..., "current": ...}``.
+        """
+        with self.lock:
+            line = self.lines.get(line_id)
+            if line is None:
+                return {"changed": True, "current": None}
+            current = line.get("current")
+            if (
+                current is None
+                or current.get("job_id") != expected_job_id
+                or int(current.get("seq", 0)) != int(expected_seq)
+            ):
+                return {"changed": True, "current": dict(current) if current else None}
+
+            record = dict(guard)
+            record["pinned_job_id"] = expected_job_id
+            record["pinned_seq"] = int(expected_seq)
+            record["accepted_seq_watermark"] = int(line.get("next_seq", 0))
+            record["confirmed_at"] = utc_now_iso()
+            line["reuse_guard"] = record
+            line["updated_at"] = record["confirmed_at"]
+            self._save_lines_locked()
+            return {"changed": False, "guard": dict(record), "current": dict(current)}
+
     def list_lines(self) -> list[dict[str, Any]]:
         with self.lock:
             lines = [dict(line) for line in self.lines.values()]
@@ -171,20 +229,55 @@ class Store:
     def publish(self, job_id: str, publication: dict[str, Any]) -> str:
         """Compare-and-swap publication for the job's build line.
 
-        Returns ``"published"`` when this job becomes the line's current copy,
-        or ``"superseded"`` when a later-accepted job (higher seq) has already
-        published.  A stale job never replaces the newer current copy.
+        Returns one of:
+
+        * ``"published"`` -- this job becomes the line's current copy;
+        * ``"superseded"`` -- a later-accepted job (higher seq) has already
+          published, so a stale job never replaces the newer current copy;
+        * ``"blocked_by_reuse"`` -- a batch dispatch confirmed the pinned
+          current copy is reusable for the requested target, and this job was
+          accepted before that confirmation (``seq <= guard watermark``).  It
+          must not replace the pinned copy; its own archive stays downloadable
+          by job id.  Jobs accepted after the confirmation (``seq > watermark``)
+          are unaffected and publish under the original CAS rules.
         """
         with self.lock:
             job = self.jobs[job_id]
             line = self.lines[job["line_id"]]
             current = line.get("current")
-            if current is not None and int(current.get("seq", 0)) > int(job["seq"]):
+            job_seq = int(job["seq"])
+            if current is not None and int(current.get("seq", 0)) > job_seq:
                 job["status"] = "superseded"
                 job["published"] = False
                 job["finished_at"] = utc_now_iso()
                 self._save_jobs_locked()
                 return "superseded"
+
+            guard = line.get("reuse_guard")
+            if (
+                guard is not None
+                and job_seq <= int(guard.get("accepted_seq_watermark", 0))
+                and current is not None
+                and current.get("job_id") == guard.get("pinned_job_id")
+            ):
+                # Accepted before the reuse confirmation and the pinned copy is
+                # still current: the confirmed-reuse decision wins over this
+                # earlier in-flight job.
+                job["status"] = "superseded"
+                job["published"] = False
+                job["publish_block_reason"] = "reuse_guard"
+                job["reuse_guard"] = {
+                    "pinned_job_id": guard.get("pinned_job_id"),
+                    "pinned_seq": guard.get("pinned_seq"),
+                    "accepted_seq_watermark": guard.get("accepted_seq_watermark"),
+                    "confirmed_at": guard.get("confirmed_at"),
+                    "target_sha": guard.get("target_sha"),
+                    "original_sha": guard.get("original_sha"),
+                    "path": guard.get("path"),
+                }
+                job["finished_at"] = utc_now_iso()
+                self._save_jobs_locked()
+                return "blocked_by_reuse"
 
             publication["published_at"] = utc_now_iso()
             line["current"] = publication

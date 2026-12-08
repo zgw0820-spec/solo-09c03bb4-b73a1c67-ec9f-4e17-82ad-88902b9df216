@@ -1,0 +1,285 @@
+==========================================================
+ Source Preparation sample requests
+ BASE_URL = http://127.0.0.1:8080
+ LINE     = demo-web-console
+ PATH     = components/web-console
+==========================================================
+[0] sample repo SHAs: HEAD=b8b6eff7ada3 HEAD~1=d07cfde82395
+
+[1] GET /healthz
+{
+    "status": "ok",
+    "service": "source-preparation",
+    "version": "1.0.0",
+    "time": "2026-12-08T03:21:44Z",
+    "data_dir": "/tmp/dispatch-demo-data",
+    "source_repo": "/workspace/source-repo",
+    "source_url": "file:///workspace/source-repo",
+    "cache_repo": "/tmp/dispatch-demo-data/cache/monorepo-cache.git",
+    "worker_concurrency": 4,
+    "cache": {
+        "status": "created",
+        "cache": "/tmp/dispatch-demo-data/cache/monorepo-cache.git",
+        "source": "/workspace/source-repo",
+        "partial_clone_filter": "blob:none",
+        "object_counts": {
+            "tree": 33,
+            "commit": 4
+        },
+        "warnings": []
+    }
+}
+
+[2] POST /api/v1/prepare  (line=demo-web-console, sha=b8b6eff7ada3, path=components/web-console)
+{
+  "line_id": "demo-web-console",
+  "sha": "b8b6eff7ada3e07a3e94264cf8f3b9f8365cfdce",
+  "path": "components/web-console"
+}
+{
+    "id": "j_20261208T032144_f5969603",
+    "request_id": null,
+    "line_id": "demo-web-console",
+    "seq": 1,
+    "sha": "b8b6eff7ada3e07a3e94264cf8f3b9f8365cfdce",
+    "path": "components/web-console",
+    "delay_seconds": 0.0,
+    "status": "queued",
+    "stage": "accepted",
+    "published": false,
+    "created_at": "2026-12-08T03:21:44Z",
+    "accepted_at": "2026-12-08T03:21:44Z",
+    "started_at": null,
+    "finished_at": null,
+    "error": null,
+    "result": null,
+    "events": [
+        {
+            "at": "2026-12-08T03:21:44Z",
+            "stage": "accepted",
+            "message": "request accepted"
+        }
+    ],
+    "job_id": "j_20261208T032144_f5969603"
+}
+    -> job_id=j_20261208T032144_f5969603
+
+[3] GET /api/v1/jobs/j_20261208T032144_f5969603 (poll until terminal)
+    poll   1: status=running    stage=build-artifact
+    poll   2: status=succeeded  stage=package
+{
+    "id": "j_20261208T032144_f5969603",
+    "request_id": null,
+    "line_id": "demo-web-console",
+    "seq": 1,
+    "sha": "b8b6eff7ada3e07a3e94264cf8f3b9f8365cfdce",
+    "path": "components/web-console",
+    "delay_seconds": 0.0,
+    "status": "succeeded",
+    "stage": "package",
+    "published": true,
+    "created_at": "2026-12-08T03:21:44Z",
+    "accepted_at": "2026-12-08T03:21:44Z",
+    "started_at": "2026-12-08T03:21:44Z",
+    "finished_at": "2026-12-08T03:21:44Z",
+    "error": null,
+    "result": {
+        "job_id": "j_20261208T032144_f5969603",
+        "line_id": "demo-web-console",
+        "seq": 1,
+        "sha": "b8b6eff7ada3e07a3e94264cf8f3b9f8365cfdce",
+        "requested_sha": "b8b6eff7ada3e07a3e94264cf8f3b9f8365cfdce",
+        "path": "components/web-console",
+        "archive_path": "/tmp/dispatch-demo-data/artifacts/demo-web-console/jobs/j_20261208T032144_f5969603/source-copy.tar.gz",
+        "archive_name": "source-demo-web-console-b8b6eff7ada3-components_web-console.tar.gz",
+        "archive_size": 16436,
+        "archive_sha256": "27300918ad4b135ed9562fff13ff8e242de6db5a03dbcb540aa932cb97931c76",
+        "git_copy_dir": "/tmp/dispatch-demo-data/artifacts/demo-web-console/jobs/j_20261208T032144_f5969603/repo",
+        "checkout_stats": {
+            "files": 6,
+            "symlinks": 2,
+            "executables": 1,
+            "file_bytes": 625,
+            "objects_packed": 21
+        },
+        "offline_trial_stats": {
+            "files": 6,
+            "symlinks": 2,
+            "executables": 1,
+            "file_bytes": 625,
+            "network_namespace_isolated": false
+        },
+        "backfill_stats": {
+            "requested": 0,
+            "fetched": 0,
+            "pack_bytes": 0
+        },
+        "download_url": "/api/v1/lines/demo-web-console/current/download",
+        "job_download_url": "/api/v1/jobs/j_20261208T032144_f5969603/download",
+        "published_at": "2026-12-08T03:21:44Z"
+    },
+    "events": [
+        {
+            "at": "2026-12-08T03:21:44Z",
+            "stage": "accepted",
+            "message": "request accepted"
+        },
+        {
+            "at": "2026-12-08T03:21:44Z",
+            "stage": "ensure-cache",
+            "message": "checking local partial clone"
+        },
+        {
+            "at": "2026-12-08T03:21:44Z",
+            "stage": "resolve-sha",
+            "message": "b8b6eff7ada3e07a3e94264cf8f3b9f8365cfdce"
+        },
+        {
+            "at": "2026-12-08T03:21:44Z",
+            "stage": "collect-objects",
+            "message": "sha=b8b6eff7ada3e07a3e94264cf8f3b9f8365cfdce path=components/web-console"
+        },
+        {
+            "at": "2026-12-08T03:21:44Z",
+            "stage": "backfill-blobs",
+            "message": "8 target blobs to check"
+        },
+        {
+            "at": "2026-12-08T03:21:44Z",
+            "stage": "backfill-done",
+            "message": "missing=0 fetched=0 pack_bytes=0"
+        },
+        {
+            "at": "2026-12-08T03:21:44Z",
+            "stage": "build-artifact",
+            "message": "building standalone Git copy"
+        },
+        {
+            "at": "2026-12-08T03:21:44Z",
+            "stage": "artifact-built",
+            "message": "files=6 symlinks=2 exec=1"
+        },
+        {
+            "at": "2026-12-08T03:21:44Z",
+            "stage": "offline-trial",
+            "message": "copying and re-checking out without source/cache"
+        },
+        {
+            "at": "2026-12-08T03:21:44Z",
+            "stage": "offline-trial-ok",
+            "message": "network_isolated=False"
+        },
+        {
+            "at": "2026-12-08T03:21:44Z",
+            "stage": "package",
+            "message": "creating downloadable tar.gz"
+        }
+    ],
+    "job_id": "j_20261208T032144_f5969603",
+    "download_url": "/api/v1/jobs/j_20261208T032144_f5969603/download"
+}
+
+[4] GET /api/v1/lines/demo-web-console/current
+{
+    "line_id": "demo-web-console",
+    "next_seq": 1,
+    "current": {
+        "job_id": "j_20261208T032144_f5969603",
+        "line_id": "demo-web-console",
+        "seq": 1,
+        "sha": "b8b6eff7ada3e07a3e94264cf8f3b9f8365cfdce",
+        "requested_sha": "b8b6eff7ada3e07a3e94264cf8f3b9f8365cfdce",
+        "path": "components/web-console",
+        "archive_path": "/tmp/dispatch-demo-data/artifacts/demo-web-console/jobs/j_20261208T032144_f5969603/source-copy.tar.gz",
+        "archive_name": "source-demo-web-console-b8b6eff7ada3-components_web-console.tar.gz",
+        "archive_size": 16436,
+        "archive_sha256": "27300918ad4b135ed9562fff13ff8e242de6db5a03dbcb540aa932cb97931c76",
+        "git_copy_dir": "/tmp/dispatch-demo-data/artifacts/demo-web-console/jobs/j_20261208T032144_f5969603/repo",
+        "checkout_stats": {
+            "files": 6,
+            "symlinks": 2,
+            "executables": 1,
+            "file_bytes": 625,
+            "objects_packed": 21
+        },
+        "offline_trial_stats": {
+            "files": 6,
+            "symlinks": 2,
+            "executables": 1,
+            "file_bytes": 625,
+            "network_namespace_isolated": false
+        },
+        "backfill_stats": {
+            "requested": 0,
+            "fetched": 0,
+            "pack_bytes": 0
+        },
+        "download_url": "/api/v1/lines/demo-web-console/current/download",
+        "job_download_url": "/api/v1/jobs/j_20261208T032144_f5969603/download",
+        "published_at": "2026-12-08T03:21:44Z"
+    },
+    "created_at": "2026-12-08T03:21:44Z",
+    "updated_at": "2026-12-08T03:21:44Z"
+}
+
+[5] GET /api/v1/lines/demo-web-console/current/download
+    saved /workspace/.demo-artifacts/demo-web-console-b8b6eff7ada3.tar.gz (16436 bytes)
+content-disposition: attachment; filename="source-demo-web-console-b8b6eff7ada3-components_web-console.tar.gz"
+x-artifact-sha256: 27300918ad4b135ed9562fff13ff8e242de6db5a03dbcb540aa932cb97931c76
+    tar contents (top):
+PREPARE_INFO.json/
+git-copy/
+git-copy/.git
+git-copy/components
+
+[6] Verify extracted Git copy
+    HEAD            = b8b6eff7ada3e07a3e94264cf8f3b9f8365cfdce
+    expected SHA    = b8b6eff7ada3e07a3e94264cf8f3b9f8365cfdce
+    sparse patterns:
+      /components/web-console/**
+    remotes         = []
+    tracked files under components/web-console:
+      -rw-r--r-- f components/web-console/README.md -> 
+      -rw-r--r-- f components/web-console/RELEASE_NOTES.md -> 
+      -rw-r--r-- f components/web-console/src/app.py -> 
+      -rw-r--r-- f components/web-console/static/health.html -> 
+      -rw-r--r-- f components/web-console/static/index.html -> 
+      -rwxr-xr-x f components/web-console/bin/build.sh -> 
+      drwxr-xr-x d components/web-console -> 
+      drwxr-xr-x d components/web-console/bin -> 
+      drwxr-xr-x d components/web-console/src -> 
+      drwxr-xr-x d components/web-console/static -> 
+      lrwxrwxrwx l components/web-console/bin/run -> build.sh
+      lrwxrwxrwx l components/web-console/link-common -> ../../libs/common/README.md
+    OK: build.sh has execute bit
+    OK: symlink bin/run -> build.sh
+    OK: cross-dir symlink link-common -> ../../libs/common/README.md
+    OK: wiped worktree and re-checked out offline; exec bit restored
+
+[7] Prepare another pinned version (HEAD~1) on the same line
+    second job j_20261208T032145_0a0cad3b final status=succeeded
+{
+    "line_id": "demo-web-console",
+    "next_seq": 2,
+    "current": {
+        "job_id": "j_20261208T032145_0a0cad3b",
+        "line_id": "demo-web-console",
+        "seq": 2,
+        "sha": "d07cfde823953cfbac1116bac2111f43ad7efbe9",
+        "requested_sha": "d07cfde823953cfbac1116bac2111f43ad7efbe9",
+        "path": "components/web-console",
+        "archive_path": "/tmp/dispatch-demo-data/artifacts/demo-web-console/jobs/j_20261208T032145_0a0cad3b/source-copy.tar.gz",
+        "archive_name": "source-demo-web-console-d07cfde82395-components_web-console.tar.gz",
+        "archive_size": 17022,
+        "archive_sha256": "cbc421ac6115f16f029ff7c62f69805dad6a4b6a55c126784263ff5bd49b6240",
+        "git_copy_dir": "/tmp/dispatch-demo-data/artifacts/demo-web-console/jobs/j_20261208T032145_0a0cad3b/repo",
+        "checkout_stats": {
+            "files": 6,
+            "symlinks": 2,
+
+==========================================================
+ Sample flow OK. Ordering guarantee demo:
+   python3 scripts/demo_ordering.py http://127.0.0.1:8080
+ Full automated self-test (spawns its own server):
+   bash scripts/self_test.sh
+==========================================================
